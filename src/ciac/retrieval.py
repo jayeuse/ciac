@@ -109,10 +109,11 @@ def _recency_score(record: Record, *, now_dt: datetime, half_life_days: float) -
 
 def _conflict_key(record: Record) -> tuple[str, ...] | None:
     payload = record.payload
+    chunk_suffix = (f"chunk:{payload['chunk_index']}",) if "chunk_index" in payload else ()
     if "fact_key" in payload:
-        return ("fact_key", str(payload["fact_key"]))
+        return ("fact_key", str(payload["fact_key"]), *chunk_suffix)
     if "subject" in payload and "predicate" in payload:
-        return ("triple", str(payload["subject"]), str(payload["predicate"]))
+        return ("triple", str(payload["subject"]), str(payload["predicate"]), *chunk_suffix)
     return None
 
 

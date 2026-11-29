@@ -173,3 +173,102 @@ def test_key_based_deduplication_supersedes_old_version_and_skips_unchanged() ->
         ctx = client.interpret("user:1", "coffee espresso matcha", now=t2)
         assert "matcha" in ctx.dynamic_context
         assert "espresso" not in ctx.dynamic_context
+
+
+def test_chunking_preserves_all_triple_and_fact_key_chunks_without_self_superseding() -> None:
+    compiler = RuleCompiler(chunk_max_chars=100, chunk_overlap_chars=15)
+    long_guide = (
+        "Part one covers espresso grind calibration and pressure. "
+        "Part two covers extraction temperature and pre-infusion timing. "
+        "Part three covers milk steaming microfoam texture. "
+        "Part four covers daily machine backflushing and descaling."
+    )
+    now = _dt()
+
+    with Ciac(":memory:", rule_compiler=compiler) as client:
+        res = client.ingest(
+            "docs",
+            [
+                IngestItem(
+                    id="guide",
+                    search_text=long_guide,
+                    payload={"subject": "Jay", "predicate": "guide"},
+                    kind="knowledge",
+                )
+            ],
+            chunk=True,
+            now=now,
+        )
+        assert len(res.inserted_ids) > 2
+        assert res.superseded_ids == ()
+        active_records = client.store.list_active_records("docs", kind="knowledge")
+        assert len(active_records) == len(res.inserted_ids)
+        assert all(r.payload.get("subject") == "Jay" for r in active_records)
+
+        re_ingest = client.ingest(
+            "docs",
+            [
+                IngestItem(
+                    id="guide",
+                    search_text=long_guide,
+                    payload={"subject": "Jay", "predicate": "guide"},
+                    kind="knowledge",
+                )
+            ],
+            chunk=True,
+            now=now + timedelta(minutes=5),
+        )
+        assert re_ingest.inserted_ids == ()
+        assert set(re_ingest.unchanged_ids) == set(res.inserted_ids)
+
+        ctx = client.interpret("docs", "espresso temperature milk", now=now)
+        assert not any(f.kind == "conflicting" for f in ctx.trace.flags)
+
+
+def test_ingest_supersedes_when_envelope_metadata_changes() -> None:
+    t0 = _dt(0)
+    t1 = _dt(5)
+    with Ciac(":memory:") as client:
+        first = client.ingest(
+            "ns",
+            [
+                IngestItem(
+                    id="promo-1",
+                    search_text="Winter coffee discount active",
+                    payload={"fact_key": "promo"},
+                    kind="memory",
+                    importance=0.4,
+                    pinned=False,
+                    valid_until=t0 - timedelta(minutes=1),
+                )
+            ],
+            now=t0,
+        )
+        assert first.inserted_ids == ("promo-1",)
+
+        second = client.ingest(
+            "ns",
+            [
+                IngestItem(
+                    search_text="Winter coffee discount active",
+                    payload={"fact_key": "promo"},
+                    kind="memory",
+                    importance=0.9,
+                    pinned=True,
+                    valid_until=t0 + timedelta(hours=1),
+                )
+            ],
+            now=t1,
+        )
+        assert len(second.inserted_ids) == 1
+        assert second.superseded_ids == ("promo-1",)
+        assert second.unchanged_ids == ()
+
+        updated = client.store.get_record(second.inserted_ids[0])
+        assert updated is not None
+        assert updated.version == 2
+        assert updated.pinned is True
+        assert updated.importance == 0.9
+
+        ctx = client.interpret("ns", "discount", now=t1)
+        assert "Winter coffee discount active" in ctx.static_prefix

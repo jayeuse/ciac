@@ -557,17 +557,16 @@ class SQLiteStore:
     ) -> int:
         if not updates:
             return 0
-        now_str = to_utc_iso(datetime.now(UTC))
         updated_count = 0
         with self.conn:
             for record_id, vector in updates:
                 cursor = self.conn.execute(
                     """
                     UPDATE records
-                    SET embedding = ?, embedding_model = ?, updated_at = ?
+                    SET embedding = ?, embedding_model = ?
                     WHERE id = ?
                     """,
-                    (encode_embedding(vector), embedding_model, now_str, record_id),
+                    (encode_embedding(vector), embedding_model, record_id),
                 )
                 updated_count += cursor.rowcount
         return updated_count

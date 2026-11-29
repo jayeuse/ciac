@@ -17,10 +17,11 @@ from ciac.types import IngestItem, RawBufferItem, Record
 
 def extract_record_key(payload: Mapping[str, Any]) -> tuple[str, ...] | None:
     """Extract canonical deduplication key (`fact_key` or `(subject, predicate)`)."""
+    chunk_suffix = (f"chunk:{payload['chunk_index']}",) if "chunk_index" in payload else ()
     if "fact_key" in payload:
-        return ("fact_key", str(payload["fact_key"]))
+        return ("fact_key", str(payload["fact_key"]), *chunk_suffix)
     if "subject" in payload and "predicate" in payload:
-        return ("triple", str(payload["subject"]), str(payload["predicate"]))
+        return ("triple", str(payload["subject"]), str(payload["predicate"]), *chunk_suffix)
     return None
 
 
@@ -137,8 +138,6 @@ class RuleCompiler:
                 if total > 1:
                     payload["chunk_index"] = idx
                     payload["chunk_total"] = total
-                    if "fact_key" in payload:
-                        payload["fact_key"] = f"{payload['fact_key']}#chunk-{idx}"
                     rec_id = (
                         f"{item.id}::chunk-{idx}" if item.id is not None else str(uuid.uuid4())
                     )

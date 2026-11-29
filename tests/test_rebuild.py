@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from ciac import Ciac, IngestItem, Record, SQLiteStore
+from ciac import Ciac, IngestItem, InterpretPolicy, KindPolicy, Record, SQLiteStore
 
 
 def _dt(offset_minutes: float = 0.0) -> datetime:
@@ -139,3 +139,32 @@ def test_rebuild_embeddings_validates_embedder_and_batch_size() -> None:
                 batch_size=0,
                 embedder=_ModelEmbedder("embed-v1", axis=0),
             )
+
+
+def test_rebuild_embeddings_preserves_updated_at_and_stale_flag() -> None:
+    store = SQLiteStore(":memory:")
+    now = _dt()
+    old_time = now - timedelta(hours=5)
+    emb_v1 = _ModelEmbedder("embed-v1", axis=0)
+    emb_v2 = _ModelEmbedder("embed-v2", axis=1)
+
+    client1 = Ciac(store=store, embedder=emb_v1)
+    client1.ingest(
+        "ns",
+        [IngestItem(id="old-doc", search_text="espresso old reading", kind="knowledge")],
+        now=old_time,
+    )
+
+    policy = InterpretPolicy(
+        kind_policies={"knowledge": KindPolicy(stale_after_seconds=3600.0)}
+    )
+    with Ciac(store=store, embedder=emb_v2, policy=policy) as client2:
+        res = client2.rebuild_embeddings("ns")
+        assert res.updated_count == 1
+
+        stored = store.get_record("old-doc")
+        assert stored is not None
+        assert stored.updated_at == old_time
+
+        ctx = client2.interpret("ns", "coffee", now=now)
+        assert any(f.kind == "stale" and "old-doc" in f.record_ids for f in ctx.trace.flags)

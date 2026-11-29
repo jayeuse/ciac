@@ -44,6 +44,23 @@ def _is_sync_embedder(embedder: Embedder | AsyncEmbedder | None) -> TypeGuard[Em
     return embedder is not None and not _is_async_embedder(embedder)
 
 
+def _optional_utc(dt: datetime | None) -> datetime | None:
+    return normalize_utc(dt) if dt is not None else None
+
+
+def _record_matches_existing(existing: Record, incoming: Record) -> bool:
+    return (
+        existing.search_text == incoming.search_text
+        and existing.payload == incoming.payload
+        and existing.importance == incoming.importance
+        and existing.pinned == incoming.pinned
+        and existing.source_type == incoming.source_type
+        and existing.source_id == incoming.source_id
+        and _optional_utc(existing.valid_from) == _optional_utc(incoming.valid_from)
+        and _optional_utc(existing.valid_until) == _optional_utc(incoming.valid_until)
+    )
+
+
 class Ciac:
     """Client entry point for ciac memory storage and deterministic context interpretation."""
 
@@ -118,7 +135,7 @@ class Ciac:
             key = extract_record_key(rec.payload) if deduplicate else None
             if key is not None and (rec.kind, key) in active_by_key:
                 existing = active_by_key[(rec.kind, key)]
-                if existing.search_text == rec.search_text and existing.payload == rec.payload:
+                if _record_matches_existing(existing, rec):
                     unchanged_ids.append(existing.id)
                     continue
                 new_id = str(uuid.uuid4()) if rec.id == existing.id else rec.id
