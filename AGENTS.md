@@ -1,12 +1,16 @@
 # ciac
 
-Purpose: `TBD` (not documented yet).
+Purpose: In-process Python library (`>=3.11`) that stores typed memory in SQLite (`FTS5` + `float32` vectors) or a custom `Store` backend and deterministically renders strict, token-budgeted, KV-cache-friendly context blocks for language models.
 
-## Repository state
+## Developer commands
 
-This folder has no application code yet: no package manifest, lockfile, build, test, lint, typecheck, codegen, or CI configuration exists. There are no developer commands and no single-test command. Do not infer a stack or invent commands; add the real ones here when the first code lands.
+- Environment setup (use Python 3.12 locally with `uv`): `uv sync --python 3.12`
+- Full test suite: `uv run pytest -q`
+- Single test file: `uv run pytest tests/test_store.py -q`
+- Lint: `uv run ruff check .`
+- Typecheck: `uv run mypy src tests`
 
-It is not a Git repository yet. `.gitignore` already contains `.agent-runtime/`, but that line has no effect until `git init`; after that, verify it with `git check-ignore -v .agent-runtime/`.
+CI runs `ruff`, `mypy src tests`, and `pytest -q` across Python `3.11`, `3.12`, and `3.13` via `.github/workflows/ci.yml`.
 
 ## Project agent runtime
 
