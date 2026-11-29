@@ -17,7 +17,8 @@ DropReason = Literal[
     "embedding_model_mismatch",
 ]
 BufferStatus = Literal["pending", "compacted", "failed"]
-FlagKind = Literal["stale", "conflicting", "embedding_mismatch"]
+FlagKind = Literal["stale", "conflicting", "embedding_mismatch", "budget_starved"]
+CompileStatus = Literal["compacted", "fallback", "failed", "empty"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +82,8 @@ class InterpretPolicy:
     kind_policies: Mapping[str, KindPolicy] = field(default_factory=dict)
     include_raw_buffer: bool = True
     max_buffer_items: int = 5
+    buffer_budget_ratio: float = 0.25
+    min_buffer_tokens: int = 0
 
     def policy_for(self, kind: str) -> KindPolicy:
         """Return the configured KindPolicy for `kind`, or the default policy."""
@@ -152,3 +155,53 @@ class InterpretResult:
     dynamic_context: str
     evidence_status: EvidenceStatus
     trace: InterpretTrace
+
+
+@dataclass(frozen=True, slots=True)
+class IngestItem:
+    """Input item accepted by RuleCompiler and Ciac.ingest()."""
+
+    search_text: str
+    payload: Mapping[str, Any] = field(default_factory=dict)
+    id: str | None = None
+    kind: str | None = None
+    importance: float = 0.5
+    pinned: bool = False
+    source_type: str = ""
+    source_id: str = ""
+    valid_from: datetime | None = None
+    valid_until: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class IngestResult:
+    """Summary of a deterministic Ciac.ingest() write operation."""
+
+    inserted_ids: tuple[str, ...]
+    superseded_ids: tuple[str, ...]
+    unchanged_ids: tuple[str, ...]
+    chunk_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class CompileResult:
+    """Summary of an async Ciac.compile() compaction operation."""
+
+    buffer_item_ids: tuple[str, ...]
+    added_ids: tuple[str, ...]
+    updated_ids: tuple[str, ...]
+    superseded_ids: tuple[str, ...]
+    ignored_count: int
+    fallback_record_ids: tuple[str, ...]
+    status: CompileStatus
+    error: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class RebuildResult:
+    """Summary of a Ciac.rebuild_embeddings() re-indexing pass."""
+
+    namespace: str
+    embedding_model: str
+    updated_count: int
+    skipped_count: int
