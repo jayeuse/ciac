@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import time
 import uuid
@@ -14,18 +15,20 @@ from typing import Any, TypeGuard
 
 import numpy as np
 
-from ciac.compilers import RuleCompiler, extract_record_key
+from ciac.compilers import LLMCompiler, RuleCompiler, extract_record_key
 from ciac.interpreter import CompactInterpreter
 from ciac.protocols import AsyncEmbedder, CompactorLLM, Embedder, Interpreter, Store, Tokenizer
 from ciac.retrieval import compute_cosine_scores, normalize_utc, run_interpret_pipeline
 from ciac.store import SQLiteStore
 from ciac.tokenizer import ConservativeTokenizer
 from ciac.types import (
+    CompileResult,
     ContextFlag,
     IngestItem,
     IngestResult,
     InterpretPolicy,
     InterpretResult,
+    RawBufferItem,
     Record,
 )
 
@@ -54,6 +57,7 @@ class Ciac:
         interpreter: Interpreter | None = None,
         policy: InterpretPolicy | None = None,
         rule_compiler: RuleCompiler | None = None,
+        llm_compiler: LLMCompiler | None = None,
     ) -> None:
         self.store: Store = store if store is not None else SQLiteStore(db_path)
         self.embedder: Embedder | AsyncEmbedder | None = embedder
@@ -65,6 +69,9 @@ class Ciac:
         self.policy: InterpretPolicy = policy if policy is not None else InterpretPolicy()
         self.rule_compiler: RuleCompiler = (
             rule_compiler if rule_compiler is not None else RuleCompiler()
+        )
+        self.llm_compiler: LLMCompiler = (
+            llm_compiler if llm_compiler is not None else LLMCompiler()
         )
 
     def ingest(
@@ -146,6 +153,224 @@ class Ciac:
             unchanged_ids=tuple(unchanged_ids),
             chunk_count=chunk_count,
         )
+
+    def buffer(
+        self,
+        namespace: str,
+        raw_input: str,
+        *,
+        kind: str = "memory",
+        metadata: Mapping[str, Any] | None = None,
+        source_type: str = "raw",
+        source_id: str = "",
+        now: datetime | None = None,
+    ) -> RawBufferItem:
+        """Synchronously append raw input to raw_buffer for immediate read visibility."""
+        now_dt = normalize_utc(now)
+        item = RawBufferItem(
+            id=str(uuid.uuid4()),
+            namespace=namespace,
+            kind=kind,
+            content=raw_input,
+            metadata=dict(metadata) if metadata is not None else {},
+            source_type=source_type,
+            source_id=source_id,
+            status="pending",
+            created_at=now_dt,
+            compacted_at=None,
+        )
+        self.store.append_raw_buffer(item)
+        return item
+
+    async def _embed_records_async(
+        self, records: Sequence[Record]
+    ) -> tuple[list[Record], Sequence[Sequence[float] | None] | None]:
+        if not records or self.embedder is None:
+            return list(records), None
+        texts = [r.search_text for r in records]
+        model_id = self.embedder.model_id
+        if _is_async_embedder(self.embedder):
+            vectors = await self.embedder.embed_documents(texts)
+        else:
+            assert _is_sync_embedder(self.embedder)
+            vectors = await asyncio.to_thread(self.embedder.embed_documents, texts)
+        updated = [replace(r, embedding_model=model_id) for r in records]
+        return updated, list(vectors)
+
+    async def compile(
+        self,
+        namespace: str,
+        raw_input: str | Sequence[str] | None = None,
+        *,
+        kind: str = "memory",
+        metadata: Mapping[str, Any] | None = None,
+        source_type: str = "chat",
+        source_id: str = "",
+        compactor: CompactorLLM | None = None,
+        fallback_on_error: bool = True,
+        now: datetime | None = None,
+    ) -> CompileResult:
+        """Asynchronously compact raw_buffer items via CompactorLLM with fallback."""
+        active_compactor = compactor if compactor is not None else self.compactor
+        if active_compactor is None:
+            raise ValueError("compile() requires a CompactorLLM.")
+
+        now_dt = normalize_utc(now)
+        if raw_input is not None:
+            raw_list = [raw_input] if isinstance(raw_input, str) else list(raw_input)
+            for text in raw_list:
+                if text.strip():
+                    self.buffer(
+                        namespace,
+                        text,
+                        kind=kind,
+                        metadata=metadata,
+                        source_type=source_type,
+                        source_id=source_id,
+                        now=now_dt,
+                    )
+
+        pending_items = self.store.get_pending_buffer(namespace, limit=50)
+        if not pending_items:
+            return CompileResult(
+                buffer_item_ids=(),
+                added_ids=(),
+                updated_ids=(),
+                superseded_ids=(),
+                ignored_count=0,
+                fallback_record_ids=(),
+                status="empty",
+                error=None,
+            )
+
+        buffer_ids = tuple(item.id for item in pending_items)
+        existing_records = self.store.list_active_records(namespace, kind=kind)
+        active_by_id = {rec.id: rec for rec in existing_records}
+
+        try:
+            ops = await self.llm_compiler.compact(
+                compactor=active_compactor,
+                existing_records=existing_records,
+                buffer_items=pending_items,
+            )
+
+            to_write: list[Record] = []
+            added_ids: list[str] = []
+            updated_ids: list[str] = []
+            superseded_ids: list[str] = []
+            ignored_count = 0
+
+            for op in ops:
+                if op.op == "IGNORE":
+                    ignored_count += 1
+                    continue
+
+                op_kind = op.kind if op.kind is not None else kind
+                search_text = (op.search_text or "").strip()
+                payload = dict(op.payload)
+
+                if op.op == "UPDATE" and op.target_id in active_by_id:
+                    target = active_by_id[op.target_id]
+                    new_rec = Record(
+                        id=str(uuid.uuid4()),
+                        namespace=namespace,
+                        kind=op_kind,
+                        search_text=search_text,
+                        payload=payload,
+                        importance=op.importance,
+                        pinned=target.pinned,
+                        version=target.version + 1,
+                        supersedes_id=target.id,
+                        source_type=source_type,
+                        source_id=source_id,
+                        created_at=now_dt,
+                        updated_at=now_dt,
+                    )
+                    del active_by_id[target.id]
+                    active_by_id[new_rec.id] = new_rec
+                    to_write.append(new_rec)
+                    updated_ids.append(new_rec.id)
+                    superseded_ids.append(target.id)
+                else:
+                    # ADD (or UPDATE with invalid/missing/cross-namespace target_id)
+                    new_rec = Record(
+                        id=str(uuid.uuid4()),
+                        namespace=namespace,
+                        kind=op_kind,
+                        search_text=search_text,
+                        payload=payload,
+                        importance=op.importance,
+                        version=1,
+                        supersedes_id=None,
+                        source_type=source_type,
+                        source_id=source_id,
+                        created_at=now_dt,
+                        updated_at=now_dt,
+                    )
+                    active_by_id[new_rec.id] = new_rec
+                    to_write.append(new_rec)
+                    added_ids.append(new_rec.id)
+
+            to_write, embeddings = await self._embed_records_async(to_write)
+            if to_write:
+                self.store.put_records(to_write, embeddings=embeddings)
+
+            for item in pending_items:
+                self.store.mark_buffer_status(item.id, "compacted", compacted_at=now_dt)
+
+            return CompileResult(
+                buffer_item_ids=buffer_ids,
+                added_ids=tuple(added_ids),
+                updated_ids=tuple(updated_ids),
+                superseded_ids=tuple(superseded_ids),
+                ignored_count=ignored_count,
+                fallback_record_ids=(),
+                status="compacted",
+                error=None,
+            )
+        except Exception as exc:
+            fallback_ids: list[str] = []
+            if fallback_on_error:
+                fallback_records = [
+                    Record(
+                        id=str(uuid.uuid4()),
+                        namespace=namespace,
+                        kind=item.kind,
+                        search_text=item.content,
+                        payload=dict(item.metadata),
+                        importance=0.2,
+                        source_type="raw_fallback",
+                        source_id=item.id,
+                        created_at=item.created_at,
+                        updated_at=now_dt,
+                    )
+                    for item in pending_items
+                    if item.content.strip()
+                ]
+                fallback_embeddings: Sequence[Sequence[float] | None] | None = None
+                try:
+                    fallback_records, fallback_embeddings = await self._embed_records_async(
+                        fallback_records
+                    )
+                except Exception:
+                    fallback_embeddings = None
+                if fallback_records:
+                    self.store.put_records(fallback_records, embeddings=fallback_embeddings)
+                    fallback_ids = [r.id for r in fallback_records]
+
+            for item in pending_items:
+                self.store.mark_buffer_status(item.id, "failed")
+
+            return CompileResult(
+                buffer_item_ids=buffer_ids,
+                added_ids=(),
+                updated_ids=(),
+                superseded_ids=(),
+                ignored_count=0,
+                fallback_record_ids=tuple(fallback_ids),
+                status="fallback" if fallback_on_error else "failed",
+                error=str(exc),
+            )
 
     def interpret(
         self,

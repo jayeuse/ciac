@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
-from ciac.types import IngestItem, Record
+from pydantic import BaseModel
+
+from ciac.protocols import CompactorLLM
+from ciac.schemas import CompactionOp, CompactionPlan, extract_json_text
+from ciac.types import IngestItem, RawBufferItem, Record
 
 
 def extract_record_key(payload: Mapping[str, Any]) -> tuple[str, ...] | None:
@@ -162,3 +167,83 @@ class RuleCompiler:
                     )
                 )
         return records
+
+
+DEFAULT_COMPACTION_SYSTEM_PROMPT = (
+    "You are a memory compaction compiler. "
+    "Given EXISTING ACTIVE RECORDS and NEW BUFFER ITEMS, emit atomic ops (ADD, UPDATE, IGNORE). "
+    "Use UPDATE with target_id when new information updates or corrects an existing record. "
+    "Use ADD for new persistent facts, preferences, or events. "
+    "Use IGNORE for greetings, chatter, or already-recorded facts."
+)
+
+
+class LLMCompiler:
+    """Async structured-output compiler that converts raw buffer items into atomic ops."""
+
+    def __init__(
+        self,
+        *,
+        response_model: type[BaseModel] = CompactionPlan,
+        to_ops: Callable[[Any], list[CompactionOp]] | None = None,
+        system_prompt: str = DEFAULT_COMPACTION_SYSTEM_PROMPT,
+        max_existing_records: int = 20,
+    ) -> None:
+        self.response_model = response_model
+        self.to_ops = to_ops
+        self.system_prompt = system_prompt
+        self.max_existing_records = max_existing_records
+
+    async def compact(
+        self,
+        *,
+        compactor: CompactorLLM,
+        existing_records: Sequence[Record],
+        buffer_items: Sequence[RawBufferItem],
+    ) -> list[CompactionOp]:
+        if not buffer_items:
+            return []
+
+        existing_lines: list[str] = ["EXISTING ACTIVE RECORDS:"]
+        trimmed_existing = list(existing_records[: self.max_existing_records])
+        if not trimmed_existing:
+            existing_lines.append("(none)")
+        else:
+            for rec in trimmed_existing:
+                payload_str = json.dumps(rec.payload, sort_keys=True, separators=(",", ":"))
+                existing_lines.append(
+                    f"- id={rec.id} | kind={rec.kind} | text={rec.search_text} | "
+                    f"payload={payload_str}"
+                )
+
+        buffer_lines: list[str] = ["NEW BUFFER ITEMS:"]
+        for item in buffer_items:
+            buffer_lines.append(
+                f"- id={item.id} | kind={item.kind} | source={item.source_type}:{item.source_id} "
+                f"| content={item.content}"
+            )
+
+        user_prompt = "\n".join(existing_lines) + "\n\n" + "\n".join(buffer_lines)
+        raw_response = await compactor.complete_structured(
+            system_prompt=self.system_prompt,
+            user_prompt=user_prompt,
+            response_model=self.response_model,
+        )
+
+        if isinstance(raw_response, str):
+            validated = self.response_model.model_validate_json(extract_json_text(raw_response))
+        elif isinstance(raw_response, self.response_model):
+            validated = raw_response
+        else:
+            validated = self.response_model.model_validate(raw_response)
+
+        if self.to_ops is not None:
+            return list(self.to_ops(validated))
+        if isinstance(validated, CompactionPlan):
+            return list(validated.ops)
+        ops_attr = getattr(validated, "ops", None)
+        if isinstance(ops_attr, Sequence):
+            return [CompactionOp.model_validate(op) for op in ops_attr]
+        raise TypeError(
+            f"Response model {self.response_model.__name__} requires `to_ops` mapper or `.ops`."
+        )
