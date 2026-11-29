@@ -29,6 +29,7 @@ from ciac.types import (
     InterpretPolicy,
     InterpretResult,
     RawBufferItem,
+    RebuildResult,
     Record,
 )
 
@@ -371,6 +372,49 @@ class Ciac:
                 status="fallback" if fallback_on_error else "failed",
                 error=str(exc),
             )
+
+    def rebuild_embeddings(
+        self,
+        namespace: str,
+        *,
+        batch_size: int = 64,
+        only_mismatched: bool = False,
+        embedder: Embedder | None = None,
+    ) -> RebuildResult:
+        """Re-embed active records in `namespace` in batches without LLM compaction."""
+        if batch_size < 1:
+            raise ValueError("batch_size must be >= 1.")
+
+        candidate = embedder if embedder is not None else self.embedder
+        if not _is_sync_embedder(candidate):
+            raise ValueError("rebuild_embeddings() requires a synchronous Embedder.")
+
+        active_records = self.store.list_active_records(namespace)
+        if only_mismatched:
+            targets = [r for r in active_records if r.embedding_model != candidate.model_id]
+        else:
+            targets = list(active_records)
+
+        skipped_count = len(active_records) - len(targets)
+        updated_count = 0
+        for start in range(0, len(targets), batch_size):
+            batch = targets[start : start + batch_size]
+            vectors = candidate.embed_documents([r.search_text for r in batch])
+            if len(vectors) != len(batch):
+                raise ValueError("Embedder returned mismatched vector count.")
+            updates = [
+                (rec.id, vec) for rec, vec in zip(batch, vectors, strict=True)
+            ]
+            updated_count += self.store.update_embeddings(
+                updates, embedding_model=candidate.model_id
+            )
+
+        return RebuildResult(
+            namespace=namespace,
+            embedding_model=candidate.model_id,
+            updated_count=updated_count,
+            skipped_count=skipped_count,
+        )
 
     def interpret(
         self,
