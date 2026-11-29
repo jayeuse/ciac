@@ -284,3 +284,72 @@ def test_evidence_status_levels_high_low_none() -> None:
         now=now,
     )
     assert none_res.evidence_status == "none"
+
+
+def test_fts5_only_hit_with_weak_vector_is_low_evidence_when_embedder_active() -> None:
+    now = _dt()
+    rec = Record(
+        id="r_lex",
+        namespace="ns",
+        kind="memory",
+        search_text="Jay drinks espresso every morning",
+        created_at=now,
+    )
+    policy = InterpretPolicy(
+        kind_policies={"memory": KindPolicy(min_cosine=0.25, high_cosine=0.70)}
+    )
+
+    weak_vec_res = interpret_records(
+        "espresso",
+        [rec],
+        namespace="ns",
+        embeddings=[[0.0, 1.0]],  # cosine = 0.0 < min_cosine
+        query_embedding=[1.0, 0.0],
+        policy=policy,
+        now=now,
+    )
+    assert weak_vec_res.evidence_status == "low"
+
+    cleared_min_res = interpret_records(
+        "espresso",
+        [rec],
+        namespace="ns",
+        embeddings=[[0.35, 0.9367]],  # cosine ~ 0.35 >= min_cosine (0.25)
+        query_embedding=[1.0, 0.0],
+        policy=policy,
+        now=now,
+    )
+    assert cleared_min_res.evidence_status == "high"
+
+    no_embedder_res = interpret_records(
+        "espresso",
+        [rec],
+        namespace="ns",
+        policy=policy,
+        now=now,
+    )
+    assert no_embedder_res.evidence_status == "high"
+
+
+def test_budget_starved_flag_emitted_when_static_exhausts_full_prompt_budget() -> None:
+    now = _dt()
+    rec = Record(
+        id="r1",
+        namespace="ns",
+        kind="memory",
+        search_text="espresso habit",
+        created_at=now,
+    )
+    result = interpret_records(
+        "espresso",
+        [rec],
+        namespace="ns",
+        system_rules=("Always follow every single rule strictly without exception.",),
+        context_budget=400,
+        full_prompt_budget=5,
+        now=now,
+    )
+
+    assert result.dynamic_context == ""
+    assert result.evidence_status == "none"
+    assert any(f.kind == "budget_starved" for f in result.trace.flags)

@@ -17,7 +17,7 @@ DropReason = Literal[
     "embedding_model_mismatch",
 ]
 BufferStatus = Literal["pending", "compacted", "failed"]
-FlagKind = Literal["stale", "conflicting", "embedding_mismatch"]
+FlagKind = Literal["stale", "conflicting", "embedding_mismatch", "budget_starved"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +81,8 @@ class InterpretPolicy:
     kind_policies: Mapping[str, KindPolicy] = field(default_factory=dict)
     include_raw_buffer: bool = True
     max_buffer_items: int = 5
+    buffer_budget_ratio: float = 0.25
+    min_buffer_tokens: int = 0
 
     def policy_for(self, kind: str) -> KindPolicy:
         """Return the configured KindPolicy for `kind`, or the default policy."""

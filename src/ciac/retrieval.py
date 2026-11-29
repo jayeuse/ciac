@@ -177,6 +177,7 @@ def _resolve_evidence_status(
     flags: Sequence[ContextFlag],
     *,
     policy: InterpretPolicy,
+    has_embedder: bool,
 ) -> EvidenceStatus:
     if not included_records:
         return "none"
@@ -186,9 +187,13 @@ def _resolve_evidence_status(
     top_flagged = any(
         top_rec.id in flag.record_ids for flag in flags if flag.kind in ("stale", "conflicting")
     )
-    meets_high_signal = (top_match.bm25_score is not None) or (
-        top_match.cosine_score is not None and top_match.cosine_score >= top_kp.high_cosine
-    )
+    if has_embedder:
+        cos = top_match.cosine_score
+        meets_high_signal = (cos is not None and cos >= top_kp.high_cosine) or (
+            top_match.bm25_score is not None and cos is not None and cos >= top_kp.min_cosine
+        )
+    else:
+        meets_high_signal = top_match.bm25_score is not None
     if meets_high_signal and not top_flagged:
         return "high"
     return "low"
@@ -213,6 +218,7 @@ def run_interpret_pipeline(
     tokenizer: Tokenizer,
     interpreter: Interpreter,
     start_time: float,
+    has_embedder: bool = False,
 ) -> InterpretResult:
     """Shared deterministic ranking, gating, budgeting, and trace assembly pipeline."""
     sorted_pinned = sorted(pinned_records, key=lambda r: (r.kind, r.id))
@@ -220,7 +226,19 @@ def run_interpret_pipeline(
         system_rules=system_rules, pinned_records=sorted_pinned
     )
     static_tokens = tokenizer.count_tokens(static_prefix) if static_prefix else 0
+    extra_flags: list[ContextFlag] = list(pre_flags)
     if full_prompt_budget is not None:
+        if static_tokens >= full_prompt_budget:
+            extra_flags.append(
+                ContextFlag(
+                    kind="budget_starved",
+                    record_ids=(),
+                    detail=(
+                        f"static_tokens ({static_tokens}) exhausted "
+                        f"full_prompt_budget ({full_prompt_budget})"
+                    ),
+                )
+            )
         effective_budget = min(context_budget, max(0, full_prompt_budget - static_tokens))
     else:
         effective_budget = max(0, context_budget)
@@ -283,6 +301,29 @@ def run_interpret_pipeline(
 
     scored_candidates.sort(key=lambda item: (-item[2], -item[0].importance, item[0].id))
 
+    buffer_window: list[RawBufferItem] = []
+    formatted_buffer: list[str] = []
+    chosen_buffer_indices: set[int] = set()
+    if policy.include_raw_buffer and buffer_items and effective_budget > 0:
+        buffer_window = list(buffer_items[: policy.max_buffer_items])
+        formatted_buffer = [interpreter.format_buffer_item(item) for item in buffer_window]
+        clamped_ratio = max(0.0, min(1.0, policy.buffer_budget_ratio))
+        buffer_reserve = min(
+            effective_budget,
+            max(policy.min_buffer_tokens, int(effective_budget * clamped_ratio)),
+        )
+        for idx in range(len(buffer_window) - 1, -1, -1):
+            trial_indices = sorted(chosen_buffer_indices | {idx})
+            trial_dynamic = interpreter.join_dynamic(
+                record_blocks=[],
+                buffer_blocks=[formatted_buffer[i] for i in trial_indices],
+            )
+            trial_tokens = tokenizer.count_tokens(trial_dynamic) if trial_dynamic else 0
+            if trial_tokens <= buffer_reserve:
+                chosen_buffer_indices.add(idx)
+
+    reserved_buffer_blocks = [formatted_buffer[i] for i in sorted(chosen_buffer_indices)]
+
     kind_counts: dict[str, int] = defaultdict(int)
     accepted_blocks: list[tuple[str, str]] = []
     included_records: list[Record] = []
@@ -324,7 +365,7 @@ def run_interpret_pipeline(
         block_tokens = tokenizer.count_tokens(block)
         candidate_dynamic = interpreter.join_dynamic(
             record_blocks=[*accepted_blocks, (rec.kind, block)],
-            buffer_blocks=[],
+            buffer_blocks=reserved_buffer_blocks,
         )
         candidate_tokens = tokenizer.count_tokens(candidate_dynamic) if candidate_dynamic else 0
         if candidate_tokens <= effective_budget:
@@ -371,23 +412,22 @@ def run_interpret_pipeline(
                 )
             )
 
-    accepted_buffer_blocks: list[str] = []
-    accepted_buffer_ids: list[str] = []
-    if policy.include_raw_buffer and buffer_items:
-        # Try admitting recent buffer items from newest backward, then keep chronological order.
-        selected_pairs: list[tuple[str, str]] = []
-        for item in reversed(buffer_items[: policy.max_buffer_items]):
-            buf_block = interpreter.format_buffer_item(item)
-            trial_blocks = [buf_block, *(b for _, b in selected_pairs)]
+    if buffer_window:
+        for idx in range(len(buffer_window) - 1, -1, -1):
+            if idx in chosen_buffer_indices:
+                continue
+            trial_indices = sorted(chosen_buffer_indices | {idx})
             trial_dynamic = interpreter.join_dynamic(
                 record_blocks=accepted_blocks,
-                buffer_blocks=trial_blocks,
+                buffer_blocks=[formatted_buffer[i] for i in trial_indices],
             )
             trial_tokens = tokenizer.count_tokens(trial_dynamic) if trial_dynamic else 0
             if trial_tokens <= effective_budget:
-                selected_pairs.insert(0, (item.id, buf_block))
-        accepted_buffer_ids = [item_id for item_id, _ in selected_pairs]
-        accepted_buffer_blocks = [block for _, block in selected_pairs]
+                chosen_buffer_indices.add(idx)
+
+    sorted_buffer_indices = sorted(chosen_buffer_indices)
+    accepted_buffer_ids = [buffer_window[i].id for i in sorted_buffer_indices]
+    accepted_buffer_blocks = [formatted_buffer[i] for i in sorted_buffer_indices]
 
     dynamic_context = interpreter.join_dynamic(
         record_blocks=accepted_blocks,
@@ -398,13 +438,14 @@ def run_interpret_pipeline(
         included_records,
         now_dt=now_dt,
         policy=policy,
-        pre_flags=pre_flags,
+        pre_flags=extra_flags,
     )
     evidence_status = _resolve_evidence_status(
         included_records,
         included_matched,
         flags,
         policy=policy,
+        has_embedder=has_embedder,
     )
     elapsed_ms = (time.perf_counter() - start_time) * 1000.0
 
@@ -509,4 +550,5 @@ def interpret_records(
         tokenizer=active_tokenizer,
         interpreter=active_interpreter,
         start_time=start_time,
+        has_embedder=query_embedding is not None,
     )

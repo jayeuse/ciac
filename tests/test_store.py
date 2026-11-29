@@ -361,3 +361,164 @@ def test_raw_buffer_append_order_limit_and_status_transitions() -> None:
         assert [item.id for item in remaining] == ["b0", "b3"]
     finally:
         store.close()
+
+
+def test_is_active_column_index_atomic_supersede_and_v1_migration(tmp_path: Path) -> None:
+    store = SQLiteStore(":memory:")
+    now = _dt()
+    try:
+        cols = {row[1] for row in store.conn.execute("PRAGMA table_info(records)").fetchall()}
+        assert "is_active" in cols
+
+        indexes = {
+            row[0]
+            for row in store.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index'"
+            ).fetchall()
+        }
+        assert "idx_records_ns_active_pinned" in indexes
+
+        store.put_records(
+            [
+                Record(
+                    id="old",
+                    namespace="ns",
+                    kind="memory",
+                    search_text="v1 fact",
+                    created_at=now,
+                ),
+                Record(
+                    id="new",
+                    namespace="ns",
+                    kind="memory",
+                    search_text="v2 fact",
+                    supersedes_id="old",
+                    version=2,
+                    created_at=now,
+                ),
+            ]
+        )
+        old_active = store.conn.execute(
+            "SELECT is_active FROM records WHERE id = 'old'"
+        ).fetchone()[0]
+        new_active = store.conn.execute(
+            "SELECT is_active FROM records WHERE id = 'new'"
+        ).fetchone()[0]
+        assert old_active == 0
+        assert new_active == 1
+    finally:
+        store.close()
+
+    # Simulate a pre-existing Stage 1 (v1) SQLite file lacking is_active.
+    v1_db = tmp_path / "legacy_v1.db"
+    conn = sqlite3.connect(str(v1_db))
+    conn.executescript(
+        """
+        CREATE TABLE ciac_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO ciac_meta VALUES ('schema_version', '1');
+        CREATE TABLE records (
+            id TEXT PRIMARY KEY,
+            namespace TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            search_text TEXT NOT NULL,
+            payload_json TEXT NOT NULL DEFAULT '{}',
+            embedding BLOB,
+            importance REAL NOT NULL DEFAULT 0.5,
+            pinned INTEGER NOT NULL DEFAULT 0,
+            version INTEGER NOT NULL DEFAULT 1,
+            supersedes_id TEXT REFERENCES records(id),
+            source_type TEXT NOT NULL DEFAULT '',
+            source_id TEXT NOT NULL DEFAULT '',
+            embedding_model TEXT NOT NULL DEFAULT '',
+            schema_version INTEGER NOT NULL DEFAULT 1,
+            valid_from TEXT,
+            valid_until TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+        CREATE VIRTUAL TABLE records_fts USING fts5(
+            search_text, content='records', content_rowid='rowid', tokenize='porter unicode61'
+        );
+        INSERT INTO records (
+            id, namespace, kind, search_text, supersedes_id, created_at, updated_at
+        ) VALUES (
+            'v1_old', 'ns', 'memory', 'coffee espresso', NULL,
+            '2026-11-29T12:00:00.000000Z', '2026-11-29T12:00:00.000000Z'
+        );
+        INSERT INTO records (
+            id, namespace, kind, search_text, supersedes_id, created_at, updated_at
+        ) VALUES (
+            'v1_new', 'ns', 'memory', 'coffee matcha', 'v1_old',
+            '2026-11-29T12:05:00.000000Z', '2026-11-29T12:05:00.000000Z'
+        );
+        INSERT INTO records_fts(rowid, search_text) SELECT rowid, search_text FROM records;
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    migrated = SQLiteStore(v1_db)
+    try:
+        version_row = migrated.conn.execute(
+            "SELECT value FROM ciac_meta WHERE key = 'schema_version'"
+        ).fetchone()
+        assert version_row[0] == "2"
+        active_ids = [r.id for r in migrated.list_active_records("ns")]
+        assert active_ids == ["v1_new"]
+        lex_ids = [r.id for r, _ in migrated.search_lexical("ns", "coffee", now=now)]
+        assert lex_ids == ["v1_new"]
+    finally:
+        migrated.close()
+
+
+def test_list_active_records_and_update_embeddings_without_fts_churn() -> None:
+    store = SQLiteStore(":memory:")
+    now = _dt()
+    try:
+        store.put_records(
+            [
+                Record(
+                    id="k1",
+                    namespace="ns",
+                    kind="knowledge",
+                    search_text="alpha doc",
+                    embedding_model="m1",
+                    created_at=now,
+                ),
+                Record(
+                    id="m1",
+                    namespace="ns",
+                    kind="memory",
+                    search_text="alpha mem",
+                    embedding_model="m1",
+                    valid_until=now + timedelta(hours=1),
+                    created_at=now,
+                ),
+                Record(
+                    id="m_exp",
+                    namespace="ns",
+                    kind="memory",
+                    search_text="alpha expired",
+                    embedding_model="m1",
+                    valid_until=now - timedelta(seconds=1),
+                    created_at=now - timedelta(hours=2),
+                ),
+            ],
+            embeddings=[[1.0, 0.0], [1.0, 0.0], [1.0, 0.0]],
+        )
+
+        assert {r.id for r in store.list_active_records("ns")} == {"k1", "m1", "m_exp"}
+        assert [r.id for r in store.list_active_records("ns", kind="knowledge", now=now)] == ["k1"]
+        assert {r.id for r in store.list_active_records("ns", now=now)} == {"k1", "m1"}
+
+        updated_count = store.update_embeddings(
+            [("k1", [0.0, 1.0]), ("missing", [0.5, 0.5])],
+            embedding_model="m2",
+        )
+        assert updated_count == 1
+        assert [
+            r.id for r, _ in store.get_vector_candidates("ns", embedding_model="m2", now=now)
+        ] == ["k1"]
+        assert [r.id for r, _ in store.search_lexical("ns", "alpha", now=now)] == ["k1", "m1"]
+    finally:
+        store.close()

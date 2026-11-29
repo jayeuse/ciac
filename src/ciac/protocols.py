@@ -143,4 +143,19 @@ class Store(Protocol):
         compacted_at: datetime | None = None,
     ) -> None: ...
 
+    def list_active_records(
+        self,
+        namespace: str,
+        *,
+        kind: str | None = None,
+        now: datetime | None = None,
+    ) -> list[Record]: ...
+
+    def update_embeddings(
+        self,
+        updates: Sequence[tuple[str, Sequence[float]]],
+        *,
+        embedding_model: str,
+    ) -> int: ...
+
     def close(self) -> None: ...

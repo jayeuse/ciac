@@ -116,6 +116,7 @@ class Ciac:
             tokenizer=self.tokenizer,
             interpreter=self.interpreter,
             start_time=start_time,
+            has_embedder=self.embedder is not None,
         )
 
     def close(self) -> None:

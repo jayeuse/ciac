@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS records (
     schema_version INTEGER NOT NULL DEFAULT 1,
     valid_from TEXT,
     valid_until TEXT,
+    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -147,11 +148,9 @@ _RECORD_COLUMNS = (
 
 _ACTIVE_WHERE = """
     r.namespace = ?
+    AND r.is_active = 1
     AND (r.valid_from IS NULL OR r.valid_from <= ?)
     AND (r.valid_until IS NULL OR r.valid_until > ?)
-    AND NOT EXISTS (
-        SELECT 1 FROM records s WHERE s.supersedes_id = r.id
-    )
 """
 
 
@@ -259,10 +258,27 @@ class SQLiteStore:
         self.conn.execute("PRAGMA foreign_keys = ON;")
         self.conn.execute("PRAGMA busy_timeout = 5000;")
         self.conn.executescript(_SCHEMA_SQL)
+        self._migrate_schema()
         self.conn.execute(
-            "INSERT OR IGNORE INTO ciac_meta (key, value) VALUES ('schema_version', '1')"
+            "CREATE INDEX IF NOT EXISTS idx_records_ns_active_pinned "
+            "ON records(namespace, is_active, pinned) WHERE is_active = 1"
+        )
+        self.conn.execute(
+            "INSERT OR REPLACE INTO ciac_meta (key, value) VALUES ('schema_version', '2')"
         )
         self.conn.commit()
+
+    def _migrate_schema(self) -> None:
+        cols = {row[1] for row in self.conn.execute("PRAGMA table_info(records)").fetchall()}
+        if "is_active" not in cols:
+            self.conn.execute(
+                "ALTER TABLE records ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 "
+                "CHECK (is_active IN (0, 1))"
+            )
+            self.conn.execute(
+                "UPDATE records SET is_active = 0 "
+                "WHERE id IN (SELECT supersedes_id FROM records WHERE supersedes_id IS NOT NULL)"
+            )
 
     def put_records(
         self,
@@ -279,8 +295,9 @@ class SQLiteStore:
         INSERT INTO records (
             id, namespace, kind, search_text, payload_json, embedding,
             importance, pinned, version, supersedes_id, source_type, source_id,
-            embedding_model, schema_version, valid_from, valid_until, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            embedding_model, schema_version, valid_from, valid_until, is_active,
+            created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             namespace = excluded.namespace,
             kind = excluded.kind,
@@ -297,14 +314,18 @@ class SQLiteStore:
             schema_version = excluded.schema_version,
             valid_from = excluded.valid_from,
             valid_until = excluded.valid_until,
+            is_active = 1,
             updated_at = excluded.updated_at
         """
 
         rows: list[tuple[Any, ...]] = []
+        superseded_targets: list[tuple[str]] = []
         for idx, rec in enumerate(records):
             emb = embeddings[idx] if embeddings is not None else None
             created_str = to_utc_iso(rec.created_at) if rec.created_at is not None else now_str
             updated_str = to_utc_iso(rec.updated_at) if rec.updated_at is not None else created_str
+            if rec.supersedes_id is not None:
+                superseded_targets.append((rec.supersedes_id,))
             rows.append(
                 (
                     rec.id,
@@ -330,6 +351,11 @@ class SQLiteStore:
 
         with self.conn:
             self.conn.executemany(sql, rows)
+            if superseded_targets:
+                self.conn.executemany(
+                    "UPDATE records SET is_active = 0 WHERE id = ?",
+                    superseded_targets,
+                )
 
     def get_record(self, record_id: str) -> Record | None:
         row = self.conn.execute(
@@ -492,6 +518,59 @@ class SQLiteStore:
                 """,
                 (status, compacted_str, item_id),
             )
+
+    def list_active_records(
+        self,
+        namespace: str,
+        *,
+        kind: str | None = None,
+        now: datetime | None = None,
+    ) -> list[Record]:
+        clauses = ["r.namespace = ?", "r.is_active = 1"]
+        params: list[Any] = [namespace]
+        if kind is not None:
+            clauses.append("r.kind = ?")
+            params.append(kind)
+        if now is not None:
+            now_iso = to_utc_iso(now)
+            clauses.append("(r.valid_from IS NULL OR r.valid_from <= ?)")
+            clauses.append("(r.valid_until IS NULL OR r.valid_until > ?)")
+            params.extend((now_iso, now_iso))
+
+        where_sql = " AND ".join(clauses)
+        rows = self.conn.execute(
+            f"""
+            SELECT {_RECORD_COLUMNS}
+            FROM records r
+            WHERE {where_sql}
+            ORDER BY r.updated_at DESC, r.id ASC
+            """,
+            params,
+        ).fetchall()
+        return [_row_to_record(row) for row in rows]
+
+    def update_embeddings(
+        self,
+        updates: Sequence[tuple[str, Sequence[float]]],
+        *,
+        embedding_model: str,
+    ) -> int:
+        if not updates:
+            return 0
+        now_str = to_utc_iso(datetime.now(UTC))
+        updated_count = 0
+        with self.conn:
+            for record_id, vector in updates:
+                cursor = self.conn.execute(
+                    """
+                    UPDATE records
+                    SET embedding = ?, embedding_model = ?, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (encode_embedding(vector), embedding_model, now_str, record_id),
+                )
+                updated_count += cursor.rowcount
+        return updated_count
 
     def close(self) -> None:
         self.conn.close()

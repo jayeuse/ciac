@@ -13,7 +13,7 @@ from ciac.interpreter import CompactInterpreter, VerboseInterpreter
 from ciac.protocols import Embedder, Interpreter, Store, Tokenizer
 from ciac.store import SQLiteStore
 from ciac.tokenizer import ConservativeTokenizer
-from ciac.types import BufferStatus, RawBufferItem, Record
+from ciac.types import BufferStatus, InterpretPolicy, RawBufferItem, Record
 
 
 def _dt(offset_seconds: float = 0.0) -> datetime:
@@ -295,6 +295,27 @@ def test_custom_store_plugin_and_verbose_interpreter() -> None:
         ) -> None:
             pass
 
+        def list_active_records(
+            self,
+            namespace: str,
+            *,
+            kind: str | None = None,
+            now: datetime | None = None,
+        ) -> list[Record]:
+            if namespace != self.rec.namespace:
+                return []
+            if kind is not None and self.rec.kind != kind:
+                return []
+            return [self.rec]
+
+        def update_embeddings(
+            self,
+            updates: Sequence[tuple[str, Sequence[float]]],
+            *,
+            embedding_model: str,
+        ) -> int:
+            return 0
+
         def close(self) -> None:
             self.closed = True
 
@@ -319,3 +340,58 @@ def test_custom_store_plugin_and_verbose_interpreter() -> None:
         assert "## Retrieved Context" in res.dynamic_context
         assert "External Postgres adapter record" in res.dynamic_context
     assert custom_store.closed is True
+
+
+def test_buffer_budget_priority_prevents_starvation_by_records() -> None:
+    store = SQLiteStore(":memory:")
+    now = _dt()
+    store.put_records(
+        [
+            Record(
+                id="r1",
+                namespace="chat",
+                kind="memory",
+                search_text="espresso morning preference one",
+                importance=0.9,
+                embedding_model="fake-embed-v1",
+                created_at=now,
+            ),
+            Record(
+                id="r2",
+                namespace="chat",
+                kind="memory",
+                search_text="espresso older secondary long historical note with extra tokens",
+                importance=0.8,
+                embedding_model="fake-embed-v1",
+                created_at=now,
+            ),
+        ],
+        embeddings=[[1.0, 0.0], [0.95, 0.05]],
+    )
+    store.append_raw_buffer(
+        RawBufferItem(
+            id="buf_recent",
+            namespace="chat",
+            kind="memory",
+            content="Switched to decaf today",
+            metadata={},
+            source_type="chat",
+            source_id="turn-9",
+            status="pending",
+            created_at=now,
+        )
+    )
+    policy = InterpretPolicy(buffer_budget_ratio=0.5, min_buffer_tokens=6)
+
+    with Ciac(
+        store=store,
+        embedder=_FakeEmbedder(),
+        tokenizer=_WordTokenizer(),
+        policy=policy,
+    ) as client:
+        res = client.interpret("chat", "espresso", context_budget=16, now=now)
+        assert res.trace.dynamic_tokens <= 16
+        assert res.trace.buffer_item_ids == ("buf_recent",)
+        assert "Switched to decaf today" in res.dynamic_context
+        assert "r1" in [m.record_id for m in res.trace.matched if m.included]
+        assert any(d.record_id == "r2" and d.reason == "budget_exceeded" for d in res.trace.dropped)
