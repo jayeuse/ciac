@@ -9,8 +9,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-import httpx
-
 
 @dataclass(frozen=True, slots=True)
 class GenerationMetrics:
@@ -211,9 +209,11 @@ class OpenAICompatibleBackend:
         api_key: str = "local",
         timeout_seconds: float = 120.0,
     ) -> None:
+        import httpx
+
         self._model_id = model_id
         self._base_url = base_url.rstrip("/")
-        self._client = httpx.Client(
+        self._client: Any = httpx.Client(
             base_url=self._base_url,
             headers={"Authorization": f"Bearer {api_key}"},
             timeout=timeout_seconds,
