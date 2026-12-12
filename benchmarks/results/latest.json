@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-11-30T14:31:11.385548+00:00",
+  "generated_at_utc": "2026-12-12T02:47:53.242569+00:00",
   "config": {
     "model": "mlx-community/Qwen3.5-4B-MLX-4bit",
     "embedder": "BAAI/bge-small-en-v1.5",
@@ -17,7 +17,8 @@
       "upd-conv-2",
       "upd-conv-3"
     ],
-    "total_questions_per_condition": 105
+    "total_questions_per_condition": 105,
+    "rescored_from": "latest.json"
   },
   "summaries": [
     {
@@ -38,7 +39,8 @@
       "p95_ttft_ms": 5274.462525199851,
       "mean_llm_ttft_ms": 3969.233901952265,
       "p95_llm_ttft_ms": 5274.462525199851,
-      "skipped_llm_count": 0
+      "skipped_llm_count": 0,
+      "answer_f1": 0.14222369944174454
     },
     {
       "condition": "baseline_b_plain_rag",
@@ -58,7 +60,8 @@
       "p95_ttft_ms": 800.5220749990258,
       "mean_llm_ttft_ms": 666.340596057264,
       "p95_llm_ttft_ms": 800.5220749990258,
-      "skipped_llm_count": 0
+      "skipped_llm_count": 0,
+      "answer_f1": 0.3681679898066453
     },
     {
       "condition": "candidate_ciac",
@@ -78,16 +81,49 @@
       "p95_ttft_ms": 620.6895502007683,
       "mean_llm_ttft_ms": 526.9620392953151,
       "p95_llm_ttft_ms": 620.6895502007683,
-      "skipped_llm_count": 0
+      "skipped_llm_count": 0,
+      "answer_f1": 0.3630755872836618
+    }
+  ],
+  "paired_comparisons": [
+    {
+      "candidate": "candidate_ciac",
+      "baseline": "baseline_a_raw_truncation",
+      "n": 70,
+      "em_diff": 0.05714285714285714,
+      "em_ci_low": -0.014285714285714285,
+      "em_ci_high": 0.12857142857142856,
+      "only_candidate": 6,
+      "only_baseline": 2,
+      "mcnemar_p": 0.2890625,
+      "f1_diff": 0.22085188784191728,
+      "f1_ci_low": 0.11780193236714975,
+      "f1_ci_high": 0.3226589300061023
+    },
+    {
+      "candidate": "candidate_ciac",
+      "baseline": "baseline_b_plain_rag",
+      "n": 70,
+      "em_diff": -0.02857142857142857,
+      "em_ci_low": -0.08571428571428572,
+      "em_ci_high": 0.02857142857142857,
+      "only_candidate": 1,
+      "only_baseline": 3,
+      "mcnemar_p": 0.625,
+      "f1_diff": -0.005092402522983446,
+      "f1_ci_low": -0.07094878896121132,
+      "f1_ci_high": 0.05477582448810071
     }
   ],
   "observations": [
-    "Win vs Baseline A (Raw Truncation): answer accuracy 11.4% vs 5.7%.",
-    "Regression vs Baseline A (Raw Truncation): hallucination rate 40.0% vs 30.0%.",
+    "No detectable difference vs Baseline A (Raw Truncation): answer accuracy 11.4% vs 5.7% (paired +5.7 pts, 95% CI [-1.4, +12.9] pts, n=70).",
+    "Win vs Baseline A (Raw Truncation): answer F1 0.363 vs 0.142 (paired +0.221, 95% CI [+0.118, +0.323], n=70).",
+    "Untested difference vs Baseline A (Raw Truncation): hallucination rate 40.0% vs 30.0% (n=20, no paired test).",
     "Win vs Baseline A (Raw Truncation): prompt tokens 417.0 vs 3376.6 mean.",
     "Win vs Baseline A (Raw Truncation): non-skipped LLM TTFT 527.0 ms vs 3969.2 ms.",
-    "Regression vs Baseline B (Plain RAG): answer accuracy 11.4% vs 14.3%.",
-    "Win vs Baseline B (Plain RAG): hallucination rate 40.0% vs 45.0%.",
+    "No detectable difference vs Baseline B (Plain RAG): answer accuracy 11.4% vs 14.3% (paired -2.9 pts, 95% CI [-8.6, +2.9] pts, n=70).",
+    "No detectable difference vs Baseline B (Plain RAG): answer F1 0.363 vs 0.368 (paired -0.005, 95% CI [-0.071, +0.055], n=70).",
+    "Untested difference vs Baseline B (Plain RAG): hallucination rate 40.0% vs 45.0% (n=20, no paired test).",
     "Win vs Baseline B (Plain RAG): prompt tokens 417.0 vs 476.2 mean.",
     "Win vs Baseline B (Plain RAG): non-skipped LLM TTFT 527.0 ms vs 666.3 ms."
   ],
