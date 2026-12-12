@@ -1,0 +1,19 @@
+{
+  "seed": 42,
+  "locomo": {
+    "url": "https://raw.githubusercontent.com/snap-research/locomo/main/data/locomo10.json",
+    "filename": "locomo10.json",
+    "sha256": "79fa87e90f04081343b8c8debecb80a9a6842b76a7aa537dc9fdf651ea698ff4",
+    "dev_conversations": ["conv-30"],
+    "test_conversations": ["conv-26", "conv-41"],
+    "dev_per_conv": {
+      "answerable": 15,
+      "unanswerable": 5
+    },
+    "test_per_conv": {
+      "answerable": 35,
+      "unanswerable": 10
+    }
+  },
+  "updated_facts_file": "updated_facts.json"
+}

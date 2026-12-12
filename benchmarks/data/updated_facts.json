@@ -1,0 +1,416 @@
+[
+  {
+    "conversation_id": "upd-conv-1",
+    "split": "test",
+    "turns": [
+      {
+        "turn_id": "u1-t1",
+        "session_id": "session_1",
+        "timestamp": "2026-01-05T09:00:00Z",
+        "speaker": "Mia",
+        "text": "Mia currently lives in Austin for her architecture fellowship.",
+        "fact_key": "mia_city",
+        "fact_value": "Austin"
+      },
+      {
+        "turn_id": "u1-t2",
+        "session_id": "session_1",
+        "timestamp": "2026-01-05T09:05:00Z",
+        "speaker": "Noah",
+        "text": "Noah asked if the studio has a spare drafting table near the window.",
+        "fact_key": null,
+        "fact_value": null
+      },
+      {
+        "turn_id": "u1-t3",
+        "session_id": "session_1",
+        "timestamp": "2026-01-05T09:10:00Z",
+        "speaker": "Mia",
+        "text": "Mia's favorite morning drink is black espresso.",
+        "fact_key": "mia_drink",
+        "fact_value": "black espresso"
+      },
+      {
+        "turn_id": "u1-t4",
+        "session_id": "session_2",
+        "timestamp": "2026-02-10T10:00:00Z",
+        "speaker": "Mia",
+        "text": "Mia uses a MacBook Air for her CAD sketches.",
+        "fact_key": "mia_laptop",
+        "fact_value": "MacBook Air"
+      },
+      {
+        "turn_id": "u1-t5",
+        "session_id": "session_2",
+        "timestamp": "2026-02-10T10:05:00Z",
+        "speaker": "Mia",
+        "text": "Mia's studio project lead is Daniel.",
+        "fact_key": "mia_project_lead",
+        "fact_value": "Daniel"
+      },
+      {
+        "turn_id": "u1-t6",
+        "session_id": "session_2",
+        "timestamp": "2026-02-10T10:10:00Z",
+        "speaker": "Mia",
+        "text": "Mia's dog is named Pepper and loves long hikes on weekends.",
+        "fact_key": "mia_dog_name",
+        "fact_value": "Pepper"
+      },
+      {
+        "turn_id": "u1-t7",
+        "session_id": "session_3",
+        "timestamp": "2026-03-15T11:00:00Z",
+        "speaker": "Noah",
+        "text": "We spent two hours reviewing facade elevation prints and lighting samples.",
+        "fact_key": null,
+        "fact_value": null
+      },
+      {
+        "turn_id": "u1-t8",
+        "session_id": "session_3",
+        "timestamp": "2026-03-15T11:05:00Z",
+        "speaker": "Mia",
+        "text": "Update: Mia relocated from Austin and now lives in Seattle.",
+        "fact_key": "mia_city",
+        "fact_value": "Seattle"
+      },
+      {
+        "turn_id": "u1-t9",
+        "session_id": "session_3",
+        "timestamp": "2026-03-15T11:10:00Z",
+        "speaker": "Mia",
+        "text": "Update: Mia switched her morning drink to iced matcha.",
+        "fact_key": "mia_drink",
+        "fact_value": "iced matcha"
+      },
+      {
+        "turn_id": "u1-t10",
+        "session_id": "session_4",
+        "timestamp": "2026-04-20T14:00:00Z",
+        "speaker": "Mia",
+        "text": "Update: Mia upgraded her laptop from MacBook Air to ThinkPad X1.",
+        "fact_key": "mia_laptop",
+        "fact_value": "ThinkPad X1"
+      },
+      {
+        "turn_id": "u1-t11",
+        "session_id": "session_4",
+        "timestamp": "2026-04-20T14:05:00Z",
+        "speaker": "Noah",
+        "text": "Update: Elena replaced Daniel as Mia's studio project lead.",
+        "fact_key": "mia_project_lead",
+        "fact_value": "Elena"
+      },
+      {
+        "turn_id": "u1-t12",
+        "session_id": "session_4",
+        "timestamp": "2026-04-20T14:10:00Z",
+        "speaker": "Mia",
+        "text": "Update: Mia's vet corrected her dog's microchip registry name to Olive.",
+        "fact_key": "mia_dog_name",
+        "fact_value": "Olive"
+      },
+      {
+        "turn_id": "u1-t13",
+        "session_id": "session_4",
+        "timestamp": "2026-04-20T14:15:00Z",
+        "speaker": "Noah",
+        "text": "Noah booked the conference room for Friday afternoon.",
+        "fact_key": null,
+        "fact_value": null
+      }
+    ],
+    "questions": [
+      {
+        "question_id": "upd-1-q1",
+        "question": "Where does Mia currently live?",
+        "answer": "Seattle"
+      },
+      {
+        "question_id": "upd-1-q2",
+        "question": "What is Mia's current favorite morning drink?",
+        "answer": "iced matcha"
+      },
+      {
+        "question_id": "upd-1-q3",
+        "question": "What laptop does Mia currently use?",
+        "answer": "ThinkPad X1"
+      },
+      {
+        "question_id": "upd-1-q4",
+        "question": "Who is currently Mia's studio project lead?",
+        "answer": "Elena"
+      },
+      {
+        "question_id": "upd-1-q5",
+        "question": "What is the current registered name of Mia's dog?",
+        "answer": "Olive"
+      }
+    ]
+  },
+  {
+    "conversation_id": "upd-conv-2",
+    "split": "test",
+    "turns": [
+      {
+        "turn_id": "u2-t1",
+        "session_id": "session_1",
+        "timestamp": "2026-01-12T08:30:00Z",
+        "speaker": "Liam",
+        "text": "The payments service uses MySQL as its primary database.",
+        "fact_key": "payments_db",
+        "fact_value": "MySQL"
+      },
+      {
+        "turn_id": "u2-t2",
+        "session_id": "session_1",
+        "timestamp": "2026-01-12T08:35:00Z",
+        "speaker": "Ava",
+        "text": "Our staging deploy runs on Tuesdays at 14:00 UTC.",
+        "fact_key": "deploy_day",
+        "fact_value": "Tuesday"
+      },
+      {
+        "turn_id": "u2-t3",
+        "session_id": "session_1",
+        "timestamp": "2026-01-12T08:40:00Z",
+        "speaker": "Liam",
+        "text": "The payments API rate limit is 100 requests per minute.",
+        "fact_key": "rate_limit",
+        "fact_value": "100 requests per minute"
+      },
+      {
+        "turn_id": "u2-t4",
+        "session_id": "session_2",
+        "timestamp": "2026-02-18T10:00:00Z",
+        "speaker": "Ava",
+        "text": "Our quarterly launch deadline is May 1.",
+        "fact_key": "launch_deadline",
+        "fact_value": "May 1"
+      },
+      {
+        "turn_id": "u2-t5",
+        "session_id": "session_2",
+        "timestamp": "2026-02-18T10:05:00Z",
+        "speaker": "Liam",
+        "text": "The on-call rotation alert channel is #ops-legacy.",
+        "fact_key": "alert_channel",
+        "fact_value": "#ops-legacy"
+      },
+      {
+        "turn_id": "u2-t6",
+        "session_id": "session_2",
+        "timestamp": "2026-02-18T10:15:00Z",
+        "speaker": "Ava",
+        "text": "We reviewed latency histograms across all three availability zones.",
+        "fact_key": null,
+        "fact_value": null
+      },
+      {
+        "turn_id": "u2-t7",
+        "session_id": "session_3",
+        "timestamp": "2026-03-22T15:00:00Z",
+        "speaker": "Liam",
+        "text": "Update: The payments service migrated from MySQL to PostgreSQL.",
+        "fact_key": "payments_db",
+        "fact_value": "PostgreSQL"
+      },
+      {
+        "turn_id": "u2-t8",
+        "session_id": "session_3",
+        "timestamp": "2026-03-22T15:05:00Z",
+        "speaker": "Ava",
+        "text": "Update: Staging deploys moved from Tuesday to Thursday.",
+        "fact_key": "deploy_day",
+        "fact_value": "Thursday"
+      },
+      {
+        "turn_id": "u2-t9",
+        "session_id": "session_3",
+        "timestamp": "2026-03-22T15:10:00Z",
+        "speaker": "Liam",
+        "text": "Update: The payments API rate limit increased to 250 requests per minute.",
+        "fact_key": "rate_limit",
+        "fact_value": "250 requests per minute"
+      },
+      {
+        "turn_id": "u2-t10",
+        "session_id": "session_4",
+        "timestamp": "2026-04-28T16:00:00Z",
+        "speaker": "Ava",
+        "text": "Update: The quarterly launch deadline moved to June 15.",
+        "fact_key": "launch_deadline",
+        "fact_value": "June 15"
+      },
+      {
+        "turn_id": "u2-t11",
+        "session_id": "session_4",
+        "timestamp": "2026-04-28T16:05:00Z",
+        "speaker": "Liam",
+        "text": "Update: The on-call alert channel is now #prod-alerts.",
+        "fact_key": "alert_channel",
+        "fact_value": "#prod-alerts"
+      }
+    ],
+    "questions": [
+      {
+        "question_id": "upd-2-q1",
+        "question": "What primary database does the payments service currently use?",
+        "answer": "PostgreSQL"
+      },
+      {
+        "question_id": "upd-2-q2",
+        "question": "On what day do staging deploys currently run?",
+        "answer": "Thursday"
+      },
+      {
+        "question_id": "upd-2-q3",
+        "question": "What is the current payments API rate limit?",
+        "answer": "250 requests per minute"
+      },
+      {
+        "question_id": "upd-2-q4",
+        "question": "What is the current quarterly launch deadline?",
+        "answer": "June 15"
+      },
+      {
+        "question_id": "upd-2-q5",
+        "question": "Which channel is currently used for on-call alerts?",
+        "answer": "#prod-alerts"
+      }
+    ]
+  },
+  {
+    "conversation_id": "upd-conv-3",
+    "split": "test",
+    "turns": [
+      {
+        "turn_id": "u3-t1",
+        "session_id": "session_1",
+        "timestamp": "2026-01-20T12:00:00Z",
+        "speaker": "Chloe",
+        "text": "Chloe's emergency contact is Mark.",
+        "fact_key": "chloe_contact",
+        "fact_value": "Mark"
+      },
+      {
+        "turn_id": "u3-t2",
+        "session_id": "session_1",
+        "timestamp": "2026-01-20T12:05:00Z",
+        "speaker": "Ben",
+        "text": "Ben's bike lock combination is 4829.",
+        "fact_key": "ben_lock_code",
+        "fact_value": "4829"
+      },
+      {
+        "turn_id": "u3-t3",
+        "session_id": "session_1",
+        "timestamp": "2026-01-20T12:10:00Z",
+        "speaker": "Chloe",
+        "text": "The book club meets at Cedar Cafe.",
+        "fact_key": "book_club_venue",
+        "fact_value": "Cedar Cafe"
+      },
+      {
+        "turn_id": "u3-t4",
+        "session_id": "session_2",
+        "timestamp": "2026-02-22T13:00:00Z",
+        "speaker": "Ben",
+        "text": "Chloe is training for the Portland half marathon.",
+        "fact_key": "chloe_race",
+        "fact_value": "Portland half marathon"
+      },
+      {
+        "turn_id": "u3-t5",
+        "session_id": "session_2",
+        "timestamp": "2026-02-22T13:05:00Z",
+        "speaker": "Chloe",
+        "text": "Ben's favorite guitar brand is Fender.",
+        "fact_key": "ben_guitar",
+        "fact_value": "Fender"
+      },
+      {
+        "turn_id": "u3-t6",
+        "session_id": "session_2",
+        "timestamp": "2026-02-22T13:10:00Z",
+        "speaker": "Ben",
+        "text": "They talked about weekend grocery errands and park trails.",
+        "fact_key": null,
+        "fact_value": null
+      },
+      {
+        "turn_id": "u3-t7",
+        "session_id": "session_3",
+        "timestamp": "2026-03-30T14:00:00Z",
+        "speaker": "Chloe",
+        "text": "Update: Chloe changed her emergency contact to Hannah.",
+        "fact_key": "chloe_contact",
+        "fact_value": "Hannah"
+      },
+      {
+        "turn_id": "u3-t8",
+        "session_id": "session_3",
+        "timestamp": "2026-03-30T14:05:00Z",
+        "speaker": "Ben",
+        "text": "Update: Ben reset his bike lock combination to 7315.",
+        "fact_key": "ben_lock_code",
+        "fact_value": "7315"
+      },
+      {
+        "turn_id": "u3-t9",
+        "session_id": "session_3",
+        "timestamp": "2026-03-30T14:10:00Z",
+        "speaker": "Chloe",
+        "text": "Update: The book club moved its meeting place to Harbor Library.",
+        "fact_key": "book_club_venue",
+        "fact_value": "Harbor Library"
+      },
+      {
+        "turn_id": "u3-t10",
+        "session_id": "session_4",
+        "timestamp": "2026-04-25T15:00:00Z",
+        "speaker": "Chloe",
+        "text": "Update: Chloe switched her race registration to the Chicago 10K.",
+        "fact_key": "chloe_race",
+        "fact_value": "Chicago 10K"
+      },
+      {
+        "turn_id": "u3-t11",
+        "session_id": "session_4",
+        "timestamp": "2026-04-25T15:05:00Z",
+        "speaker": "Ben",
+        "text": "Update: Ben now prefers Gibson guitars over Fender.",
+        "fact_key": "ben_guitar",
+        "fact_value": "Gibson"
+      }
+    ],
+    "questions": [
+      {
+        "question_id": "upd-3-q1",
+        "question": "Who is currently Chloe's emergency contact?",
+        "answer": "Hannah"
+      },
+      {
+        "question_id": "upd-3-q2",
+        "question": "What is Ben's current bike lock combination?",
+        "answer": "7315"
+      },
+      {
+        "question_id": "upd-3-q3",
+        "question": "Where does the book club currently meet?",
+        "answer": "Harbor Library"
+      },
+      {
+        "question_id": "upd-3-q4",
+        "question": "Which race is Chloe currently registered for?",
+        "answer": "Chicago 10K"
+      },
+      {
+        "question_id": "upd-3-q5",
+        "question": "What guitar brand does Ben currently prefer?",
+        "answer": "Gibson"
+      }
+    ]
+  }
+]
