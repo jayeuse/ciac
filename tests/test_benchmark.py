@@ -18,14 +18,18 @@ from benchmarks.dataset import (
     load_benchmark_suite,
     parse_locomo_timestamp,
 )
-from benchmarks.run_benchmark import build_json_report, render_markdown_report
+from benchmarks.run_benchmark import build_json_report, render_markdown_report, rescore_report
 from benchmarks.scoring import (
     QuestionResult,
+    compare_conditions,
     is_abstention,
+    mcnemar_exact,
     normalize_answer,
+    paired_bootstrap_ci,
     percentile,
     score_prediction,
     summarize_results,
+    token_f1,
 )
 from ciac.tokenizer import ConservativeTokenizer
 from ciac.types import InterpretPolicy, KindPolicy
@@ -493,3 +497,162 @@ def test_report_generation_includes_required_metrics_and_json_shape() -> None:
     assert "Mean / p95 Prompt Tokens" in md
     assert payload["config"]["model"] == "test-model"
     assert payload["summaries"][0]["condition"] == "ciac"
+
+
+def _qr(
+    condition: str,
+    qid: str,
+    *,
+    correct: bool,
+    prediction: str,
+    gold: str = "dance studio",
+    category: str = "answerable",
+) -> QuestionResult:
+    return QuestionResult(
+        question_id=qid,
+        conversation_id="c1",
+        category=category,  # type: ignore[arg-type]
+        sub_category="locomo_cat_1",
+        condition=condition,
+        question="Q?",
+        gold_answer=gold,
+        prediction=prediction,
+        correct=correct,
+        abstained=prediction == "I don't know",
+        hallucinated=False,
+        prompt_tokens=100,
+        generation_tokens=3,
+        interpret_ms=1.0,
+        ttft_ms=10.0,
+        total_ms=20.0,
+    )
+
+
+@pytest.mark.parametrize(
+    ("prediction", "gold", "expected"),
+    [
+        ("7 May, 2023", "7 May 2023", 1.0),
+        ("Caroline went on 7 May 2023", "7 May 2023", pytest.approx(2 / 3)),
+        ("<think>hmm</think> The dance studio", "a dance studio", 1.0),
+        ("Honda Civic", "7 May 2023", 0.0),
+        ("", "7 May 2023", 0.0),
+        ("7 May 2023", "", 0.0),
+    ],
+)
+def test_token_f1_gives_partial_credit_after_normalization(
+    prediction: str, gold: str, expected: float
+) -> None:
+    assert token_f1(prediction, gold) == expected
+
+
+@pytest.mark.parametrize(
+    ("only_candidate", "only_baseline", "expected"),
+    [
+        (1, 3, pytest.approx(0.625)),
+        (6, 2, pytest.approx(0.2890625)),
+        (5, 0, pytest.approx(0.0625)),
+        (0, 0, 1.0),
+        (2, 2, 1.0),
+    ],
+)
+def test_mcnemar_exact_two_sided(only_candidate: int, only_baseline: int, expected: float) -> None:
+    assert mcnemar_exact(only_candidate, only_baseline) == expected
+
+
+def test_paired_bootstrap_ci_is_seeded_and_handles_degenerate_inputs() -> None:
+    mixed = [1.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, 0.0]
+    first = paired_bootstrap_ci(mixed, n_resamples=2000, seed=7)
+    assert first == paired_bootstrap_ci(mixed, n_resamples=2000, seed=7)
+    assert first[0] < sum(mixed) / len(mixed) < first[1]
+    assert paired_bootstrap_ci([], n_resamples=100) == (0.0, 0.0)
+    assert paired_bootstrap_ci([0.0] * 10, n_resamples=100) == (0.0, 0.0)
+    assert paired_bootstrap_ci([1.0] * 10, n_resamples=100) == (1.0, 1.0)
+
+
+def test_compare_conditions_pairs_only_shared_answerable_questions() -> None:
+    rows = [
+        _qr("cand", "q1", correct=True, prediction="dance studio"),
+        _qr("base", "q1", correct=False, prediction="I don't know"),
+        _qr("cand", "q2", correct=False, prediction="I don't know"),
+        _qr("base", "q2", correct=True, prediction="dance studio"),
+        _qr("cand", "q3", correct=True, prediction="dance studio"),
+        _qr("base", "q3", correct=True, prediction="dance studio"),
+        _qr("cand", "q4", correct=True, prediction="dance studio", category="unanswerable"),
+        _qr("base", "q4", correct=False, prediction="Honda", category="unanswerable"),
+        _qr("cand", "q5", correct=True, prediction="dance studio"),
+    ]
+    cmp = compare_conditions(rows, "cand", "base")
+    assert cmp is not None
+    assert (cmp.n, cmp.only_candidate, cmp.only_baseline) == (3, 1, 1)
+    assert cmp.em_diff == pytest.approx(0.0)
+    assert cmp.mcnemar_p == pytest.approx(1.0)
+    assert compare_conditions(rows, "cand", "missing") is None
+
+
+def test_summarize_results_reports_answer_f1_with_abstention_as_zero() -> None:
+    rows = [
+        _qr("c", "q1", correct=False, prediction="Caroline went on 7 May 2023", gold="7 May 2023"),
+        _qr("c", "q2", correct=False, prediction="I don't know", gold="7 May 2023"),
+    ]
+    assert summarize_results("c", rows).answer_f1 == pytest.approx((2 / 3 + 0.0) / 2)
+
+
+def _paired_rows(*, cand_only: int, base_only: int, both: int) -> list[QuestionResult]:
+    rows: list[QuestionResult] = []
+    for i in range(cand_only):
+        rows.append(_qr("candidate_ciac", f"a{i}", correct=True, prediction="dance studio"))
+        rows.append(_qr("baseline_b_plain_rag", f"a{i}", correct=False, prediction="I don't know"))
+    for i in range(base_only):
+        rows.append(_qr("candidate_ciac", f"b{i}", correct=False, prediction="I don't know"))
+        rows.append(_qr("baseline_b_plain_rag", f"b{i}", correct=True, prediction="dance studio"))
+    for i in range(both):
+        rows.append(_qr("candidate_ciac", f"c{i}", correct=True, prediction="dance studio"))
+        rows.append(_qr("baseline_b_plain_rag", f"c{i}", correct=True, prediction="dance studio"))
+    return rows
+
+
+def _report(rows: list[QuestionResult]) -> tuple[str, dict[str, object]]:
+    names = ["baseline_b_plain_rag", "candidate_ciac"]
+    summaries = [summarize_results(n, [r for r in rows if r.condition == n]) for n in names]
+    config = {"model": "m", "embedder": "e", "split": "test"}
+    return (
+        render_markdown_report(summaries, config=config, results=rows),
+        build_json_report(summaries, config=config, results=rows),
+    )
+
+
+def test_report_calls_noise_no_detectable_difference_not_regression() -> None:
+    md, payload = _report(_paired_rows(cand_only=1, base_only=3, both=16))
+    obs = " ".join(payload["observations"])  # type: ignore[arg-type]
+    assert "No detectable difference vs Baseline B (Plain RAG): answer accuracy" in obs
+    assert "Regression vs Baseline B (Plain RAG): answer accuracy" not in obs
+    assert "Win vs Baseline B (Plain RAG): answer accuracy" not in obs
+    assert "Paired Comparisons" in md
+    assert "Answer F1" in md
+    assert payload["paired_comparisons"][0]["only_baseline"] == 3  # type: ignore[index]
+
+
+def test_report_calls_win_only_when_paired_ci_excludes_zero() -> None:
+    _, payload = _report(_paired_rows(cand_only=30, base_only=0, both=0))
+    obs = " ".join(payload["observations"])  # type: ignore[arg-type]
+    assert "Win vs Baseline B (Plain RAG): answer accuracy" in obs
+
+
+def test_rescore_report_rebuilds_summaries_and_paired_stats_from_stored_json(
+    tmp_path: Path,
+) -> None:
+    rows = _paired_rows(cand_only=1, base_only=3, both=16)
+    _, payload = _report(rows)
+    source = tmp_path / "latest.json"
+    source.write_text(json.dumps(payload), encoding="utf-8")
+    out = tmp_path / "out"
+    rescore_report(source, out)
+    rescored = json.loads((out / "latest.json").read_text(encoding="utf-8"))
+    assert rescored["config"]["rescored_from"] == "latest.json"
+    assert rescored["paired_comparisons"][0]["only_candidate"] == 1
+    assert [s["condition"] for s in rescored["summaries"]] == [
+        "baseline_b_plain_rag",
+        "candidate_ciac",
+    ]
+    assert len(rescored["results"]) == len(rows)
+    assert "Paired Comparisons" in (out / "latest.md").read_text(encoding="utf-8")

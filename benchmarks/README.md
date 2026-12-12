@@ -51,3 +51,15 @@ uv run python -m benchmarks.run_benchmark \
 ```
 
 Generated artifacts are written to `benchmarks/results/latest.md` and `benchmarks/results/latest.json`.
+
+## Scoring and Significance
+
+- **Headline metric:** strict normalized exact match on answerable questions. Token-F1 is reported beside it and never replaces it. An abstention scores `0.0` F1.
+- **Paired comparisons:** `candidate_ciac` is compared with each baseline on the answerable questions both conditions answered. The report gives the exact McNemar p-value and a seeded paired-bootstrap 95% CI (`10,000` resamples, seed `42`) for both exact match and F1.
+- **Wording rule:** the report says "Win" or "Regression" for accuracy and F1 only when the paired CI excludes zero. Otherwise it says "No detectable difference". Hallucination rate and updated-fact accuracy are marked "Untested" because no paired test covers them. Prompt-token and TTFT notes are plain mean comparisons.
+
+Rebuild the report from a stored `latest.json` with no model run:
+
+```sh
+uv run python -m benchmarks.run_benchmark --rescore benchmarks/results/latest.json
+```

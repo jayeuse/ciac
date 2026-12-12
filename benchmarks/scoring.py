@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import math
+import random
 import re
 import string
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -84,6 +86,35 @@ class ConditionSummary:
     mean_llm_ttft_ms: float
     p95_llm_ttft_ms: float
     skipped_llm_count: int
+    answer_f1: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class PairedComparison:
+    """Paired candidate-vs-baseline comparison over shared answerable questions."""
+
+    candidate: str
+    baseline: str
+    n: int
+    em_diff: float
+    em_ci_low: float
+    em_ci_high: float
+    only_candidate: int
+    only_baseline: int
+    mcnemar_p: float
+    f1_diff: float
+    f1_ci_low: float
+    f1_ci_high: float
+
+    @property
+    def em_significant(self) -> bool:
+        """True when the paired exact-match CI excludes zero."""
+        return self.em_ci_low > 0.0 or self.em_ci_high < 0.0
+
+    @property
+    def f1_significant(self) -> bool:
+        """True when the paired token-F1 CI excludes zero."""
+        return self.f1_ci_low > 0.0 or self.f1_ci_high < 0.0
 
 
 def strip_thinking(text: str) -> str:
@@ -118,6 +149,94 @@ def score_prediction(question: BenchmarkQuestion, prediction: str) -> tuple[bool
     return (exact, abstained, False)
 
 
+def token_f1(prediction: str, gold: str) -> float:
+    """Token-level F1 between normalized prediction and gold (0.0 when either is empty)."""
+    pred_tokens = normalize_answer(prediction).split()
+    gold_tokens = normalize_answer(gold).split()
+    if not pred_tokens or not gold_tokens:
+        return 0.0
+    overlap = sum((Counter(pred_tokens) & Counter(gold_tokens)).values())
+    if overlap == 0:
+        return 0.0
+    precision = overlap / len(pred_tokens)
+    recall = overlap / len(gold_tokens)
+    return 2.0 * precision * recall / (precision + recall)
+
+
+def result_f1(result: QuestionResult) -> float:
+    """Token-F1 for one result; an abstention scores 0.0, matching exact-match scoring."""
+    if result.abstained:
+        return 0.0
+    return token_f1(result.prediction, result.gold_answer)
+
+
+def mcnemar_exact(only_candidate: int, only_baseline: int) -> float:
+    """Two-sided exact McNemar p-value from the two discordant-pair counts."""
+    total = only_candidate + only_baseline
+    if total == 0:
+        return 1.0
+    tail = sum(math.comb(total, i) for i in range(min(only_candidate, only_baseline) + 1))
+    return min(1.0, 2.0 * tail / (1 << total))
+
+
+def paired_bootstrap_ci(
+    diffs: Sequence[float], *, n_resamples: int = 10_000, seed: int = 42
+) -> tuple[float, float]:
+    """Seeded percentile 95% CI of the mean of paired differences."""
+    if not diffs:
+        return (0.0, 0.0)
+    rng = random.Random(seed)
+    n = len(diffs)
+    means = sorted(sum(rng.choices(diffs, k=n)) / n for _ in range(n_resamples))
+    lo = means[int(0.025 * (n_resamples - 1))]
+    hi = means[int(math.ceil(0.975 * (n_resamples - 1)))]
+    return (lo, hi)
+
+
+def compare_conditions(
+    results: Sequence[QuestionResult],
+    candidate: str,
+    baseline: str,
+    *,
+    n_resamples: int = 10_000,
+    seed: int = 42,
+) -> PairedComparison | None:
+    """Pair answerable questions shared by both conditions; None when no pair exists."""
+    cand = {
+        (r.conversation_id, r.question_id): r
+        for r in results
+        if r.condition == candidate and r.category == "answerable"
+    }
+    base = {
+        (r.conversation_id, r.question_id): r
+        for r in results
+        if r.condition == baseline and r.category == "answerable"
+    }
+    keys = sorted(cand.keys() & base.keys())
+    if not keys:
+        return None
+    em_diffs = [float(cand[k].correct) - float(base[k].correct) for k in keys]
+    f1_diffs = [result_f1(cand[k]) - result_f1(base[k]) for k in keys]
+    only_cand = sum(1 for d in em_diffs if d > 0)
+    only_base = sum(1 for d in em_diffs if d < 0)
+    em_lo, em_hi = paired_bootstrap_ci(em_diffs, n_resamples=n_resamples, seed=seed)
+    f1_lo, f1_hi = paired_bootstrap_ci(f1_diffs, n_resamples=n_resamples, seed=seed)
+    return PairedComparison(
+        candidate=candidate,
+        baseline=baseline,
+        n=len(keys),
+        em_diff=_mean(em_diffs),
+        em_ci_low=em_lo,
+        em_ci_high=em_hi,
+        only_candidate=only_cand,
+        only_baseline=only_base,
+        mcnemar_p=mcnemar_exact(only_cand, only_base),
+        f1_diff=_mean(f1_diffs),
+        f1_ci_low=f1_lo,
+        f1_ci_high=f1_hi,
+    )
+
+
 def percentile(values: Sequence[float], pct: float) -> float:
     """Compute a linear-interpolated percentile over numeric values (0.0 if empty)."""
     if not values:
@@ -145,6 +264,7 @@ def summarize_results(condition: str, results: Sequence[QuestionResult]) -> Cond
     upd_rows = [r for r in results if r.category == "updated_fact"]
 
     ans_acc = _mean([1.0 if r.correct else 0.0 for r in ans_rows])
+    ans_f1 = _mean([result_f1(r) for r in ans_rows])
     abst_rate = _mean([1.0 if r.abstained else 0.0 for r in unans_rows])
     hall_rate = _mean([1.0 if r.hallucinated else 0.0 for r in unans_rows])
     upd_acc = _mean([1.0 if r.correct else 0.0 for r in upd_rows])
@@ -174,4 +294,5 @@ def summarize_results(condition: str, results: Sequence[QuestionResult]) -> Cond
         mean_llm_ttft_ms=_mean(llm_ttft),
         p95_llm_ttft_ms=percentile(llm_ttft, 95.0),
         skipped_llm_count=skipped_count,
+        answer_f1=ans_f1,
     )
